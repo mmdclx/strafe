@@ -3,6 +3,7 @@ import Foundation
 enum GestureEvent {
     case left
     case right
+    case closeTab
 }
 
 @MainActor
@@ -16,6 +17,7 @@ protocol GestureDetecting: AnyObject {
 protocol BrowserNavigating: AnyObject {
     func navigateLeft()
     func navigateRight()
+    func closeActiveTab(processID: pid_t)
 }
 
 @MainActor
@@ -26,5 +28,10 @@ protocol PermissionChecking: AnyObject {
 
 @MainActor
 protocol FrontmostAppQuerying: AnyObject {
-    func frontmostBundleId() -> String?
+    func frontmostApp() -> FrontmostApp?
+}
+
+struct FrontmostApp {
+    let bundleID: String
+    let processID: pid_t
 }

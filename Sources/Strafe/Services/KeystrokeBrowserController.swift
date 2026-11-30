@@ -3,25 +3,34 @@ import Carbon
 
 final class KeystrokeBrowserController: BrowserNavigating {
     private let postEvent: (CGEvent) -> Void
+    private let postToProcess: (CGEvent, pid_t) -> Void
 
-    init(postEvent: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
+    init(
+        postEvent: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) },
+        postToProcess: @escaping (CGEvent, pid_t) -> Void = { $0.postToPid($1) }
+    ) {
         self.postEvent = postEvent
+        self.postToProcess = postToProcess
     }
 
     func navigateLeft() {
-        postTabKey(shift: true)
+        postKey(CGKeyCode(kVK_Tab), flags: [.maskControl, .maskShift], using: postEvent)
         Log.debug(Log.navigation, "Navigate left")
     }
 
     func navigateRight() {
-        postTabKey(shift: false)
+        postKey(CGKeyCode(kVK_Tab), flags: .maskControl, using: postEvent)
         Log.debug(Log.navigation, "Navigate right")
     }
 
-    private func postTabKey(shift: Bool) {
-        let flags: CGEventFlags = shift ? [.maskControl, .maskShift] : [.maskControl]
-        let keyCode = CGKeyCode(kVK_Tab)
+    func closeActiveTab(processID: pid_t) {
+        postKey(CGKeyCode(kVK_ANSI_W), flags: .maskCommand) { event in
+            postToProcess(event, processID)
+        }
+        Log.debug(Log.navigation, "Close active tab")
+    }
 
+    private func postKey(_ keyCode: CGKeyCode, flags: CGEventFlags, using post: (CGEvent) -> Void) {
         guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) else {
             return
@@ -30,7 +39,7 @@ final class KeystrokeBrowserController: BrowserNavigating {
         keyDown.flags = flags
         keyUp.flags = flags
 
-        postEvent(keyDown)
-        postEvent(keyUp)
+        post(keyDown)
+        post(keyUp)
     }
 }

@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             let outcome = self.eventRouter.route(event)
             self.handleDebugOutcome?(outcome)
-            if outcome.disposition == .sent {
+            if outcome.disposition == .sent && event != .closeTab {
                 self.clickSuppressor.suppressClicks(for: AppConstants.clickSuppressionSeconds)
             }
         }

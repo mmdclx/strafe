@@ -82,6 +82,8 @@ Strafe uses a rest-and-tap gesture:
 
 Keep the resting finger down to repeat taps and cycle quickly.
 
+In Chrome or Safari, plant your index finger, then slide your middle and ring fingers toward you together to close the active tab. Lift the sliding fingers before repeating.
+
 ## Notes
 
 - Strafe is local-only and does not collect data.

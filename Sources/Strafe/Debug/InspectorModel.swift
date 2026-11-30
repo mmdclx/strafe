@@ -65,8 +65,8 @@ final class InspectorModel: ObservableObject {
     var outcomeAge: TimeInterval { lastOutcome.map { max(0, now - $0.timestamp) } ?? 0 }
 
     var recentOutcome: Outcome? {
-        guard debugState?.scrollSuppressed != true else { return nil }
         guard let lastOutcome, outcomeAge < 1.4 else { return nil }
+        guard debugState?.scrollSuppressed != true || lastOutcome.routing.event == .closeTab else { return nil }
         // Changing foreground app or revoking permission must not leave a stale success headline.
         guard lastOutcome.routing.bundleID == bundleID else { return nil }
         if !isTrusted && lastOutcome.routing.disposition == .sent { return nil }
@@ -75,23 +75,23 @@ final class InspectorModel: ObservableObject {
 
     var message: Message {
         let eyebrow = isTrusted ? "Gesture state" : "Gesture preview"
-        if debugState?.scrollSuppressed == true {
-            return Message(eyebrow: eyebrow, title: "Scrolling", detail: "Tab gestures are ignored while your fingers move.")
-        }
         if let outcome = recentOutcome {
-            let direction = outcome.routing.event == .left ? "Left" : "Right"
+            let name = outcome.routing.event.inspectorName
             switch outcome.routing.disposition {
             case .sent:
-                return Message(eyebrow: "Gesture output", title: "\(direction) shortcut sent", detail: "Sent to \(outcome.appName).")
+                return Message(eyebrow: "Gesture output", title: "\(name) shortcut sent", detail: "Sent to \(outcome.appName).")
             case .preview:
-                return Message(eyebrow: "Gesture preview", title: "\(direction) gesture detected", detail: "Inspector is active. No shortcut sent.")
+                return Message(eyebrow: "Gesture preview", title: "\(name) gesture detected", detail: "Inspector is active. No shortcut sent.")
             case .accessibilityRequired:
-                return Message(eyebrow: "Gesture preview", title: "\(direction) gesture detected", detail: "No shortcut sent.")
+                return Message(eyebrow: "Gesture preview", title: "\(name) gesture detected", detail: "No shortcut sent.")
             case .unsupportedApp:
                 return Message(eyebrow: "Routing status", title: "App not supported", detail: "Gesture recognized. No shortcut sent.")
             case .noFrontmostApp:
                 return Message(eyebrow: "Routing status", title: "No active app", detail: "Gesture recognized. No shortcut sent.")
             }
+        }
+        if debugState?.scrollSuppressed == true {
+            return Message(eyebrow: eyebrow, title: "Scrolling", detail: "Tap gestures pause while scrolling.")
         }
         if isTrusted && !isSupportedApp && !isPreviewApp {
             return Message(eyebrow: "Routing status", title: bundleID == nil ? "No active app" : "App not supported", detail: "Switch to Safari, Chrome, Finder, or Terminal.")
@@ -121,13 +121,13 @@ final class InspectorModel: ObservableObject {
 
     var lastOutcomeLabel: String {
         guard let outcome = lastOutcome else { return "No gesture yet" }
-        let direction = outcome.routing.event == .left ? "Left" : "Right"
+        let name = outcome.routing.event.inspectorName
         switch outcome.routing.disposition {
-        case .sent: return "\(direction) sent · \(outcome.appName)"
-        case .preview: return "\(direction) preview"
-        case .accessibilityRequired: return "\(direction) blocked · Accessibility"
-        case .unsupportedApp: return "\(direction) blocked · \(outcome.appName)"
-        case .noFrontmostApp: return "\(direction) blocked · No app"
+        case .sent: return "\(name) sent · \(outcome.appName)"
+        case .preview: return "\(name) preview"
+        case .accessibilityRequired: return "\(name) blocked · Accessibility"
+        case .unsupportedApp: return "\(name) blocked · \(outcome.appName)"
+        case .noFrontmostApp: return "\(name) blocked · No app"
         }
     }
 
@@ -137,5 +137,23 @@ final class InspectorModel: ObservableObject {
         if outcomeAge < 60 { return "\(Int(outcomeAge))s ago" }
         if outcomeAge < 3600 { return "\(Int(outcomeAge / 60))m ago" }
         return "\(Int(outcomeAge / 3600))h ago"
+    }
+}
+
+extension GestureEvent {
+    var inspectorName: String {
+        switch self {
+        case .left: "Left"
+        case .right: "Right"
+        case .closeTab: "Close tab"
+        }
+    }
+
+    var spokenShortcut: String {
+        switch self {
+        case .left: "Control Shift Tab"
+        case .right: "Control Tab"
+        case .closeTab: "Command W"
+        }
     }
 }

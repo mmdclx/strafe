@@ -109,6 +109,16 @@ struct InspectorModelTests {
         #expect(model.lastOutcomeLabel == "Right sent · Chrome")
     }
 
+    @Test func inspectorShowsTheCloseShortcutWhileTheFingersAreStillMoving() {
+        let model = InspectorModel()
+        context(model)
+        model.update(state(scroll: true), now: 100)
+        model.record(GestureRoutingOutcome(event: .closeTab, disposition: .sent, bundleID: "com.google.Chrome"),
+                     appName: "Chrome", now: 100)
+        #expect(model.message.title == "Close tab shortcut sent")
+        #expect(model.lastOutcomeLabel == "Close tab sent · Chrome")
+    }
+
     /// Opt-in native renders for visual review; never starts the gesture engine or sends keys.
     @Test func renderInspectorForReview() throws {
         guard let directory = ProcessInfo.processInfo.environment["STRAFE_INSPECTOR_SNAPSHOTS"] else { return }

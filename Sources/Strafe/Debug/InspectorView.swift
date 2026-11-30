@@ -108,12 +108,17 @@ struct InspectorView: View {
                 Spacer(minLength: 8)
                 if let outcome = model.recentOutcome, outcome.routing.disposition == .sent {
                     HStack(spacing: 4) {
-                        keycap("⌃")
-                        if outcome.routing.event == .left { keycap("⇧") }
-                        keycap("⇥")
+                        if outcome.routing.event == .closeTab {
+                            keycap("⌘")
+                            keycap("W")
+                        } else {
+                            keycap("⌃")
+                            if outcome.routing.event == .left { keycap("⇧") }
+                            keycap("⇥")
+                        }
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(outcome.routing.event == .left ? "Control Shift Tab sent" : "Control Tab sent")
+                    .accessibilityLabel("\(outcome.routing.event.spokenShortcut) sent")
                 } else {
                     Text(model.contextLabel).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
@@ -175,13 +180,13 @@ struct InspectorView: View {
 
     private var lastGestureDetail: String {
         guard let outcome = model.lastOutcome else { return "No gesture yet" }
-        let direction = outcome.routing.event == .left ? "Left" : "Right"
+        let name = outcome.routing.event.inspectorName
         switch outcome.routing.disposition {
-        case .sent: return "\(direction) shortcut sent to \(outcome.appName)"
-        case .preview: return "\(direction) preview · No shortcut sent"
-        case .accessibilityRequired: return "\(direction) detected · Accessibility required"
-        case .unsupportedApp: return "\(direction) detected · \(outcome.appName) isn’t supported"
-        case .noFrontmostApp: return "\(direction) detected · No active app"
+        case .sent: return "\(name) shortcut sent to \(outcome.appName)"
+        case .preview: return "\(name) preview · No shortcut sent"
+        case .accessibilityRequired: return "\(name) detected · Accessibility required"
+        case .unsupportedApp: return "\(name) detected · \(outcome.appName) isn’t supported"
+        case .noFrontmostApp: return "\(name) detected · No active app"
         }
     }
 

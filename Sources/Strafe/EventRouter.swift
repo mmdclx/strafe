@@ -27,13 +27,14 @@ final class GestureEventRouter {
     func route(_ event: GestureEvent) -> GestureRoutingOutcome {
         guard permissionChecker.isTrusted() else {
             Log.debug(Log.permissions, "Gesture ignored - accessibility not trusted")
-            return GestureRoutingOutcome(event: event, disposition: .accessibilityRequired, bundleID: frontmostQuery.frontmostBundleId())
+            return GestureRoutingOutcome(event: event, disposition: .accessibilityRequired, bundleID: frontmostQuery.frontmostApp()?.bundleID)
         }
-        guard let bundleId = frontmostQuery.frontmostBundleId() else {
+        guard let app = frontmostQuery.frontmostApp() else {
             return GestureRoutingOutcome(event: event, disposition: .noFrontmostApp, bundleID: nil)
         }
-        guard AppConstants.supportedBrowsers.contains(bundleId) else {
-            return GestureRoutingOutcome(event: event, disposition: bundleId == AppConstants.bundleId ? .preview : .unsupportedApp, bundleID: bundleId)
+        let supportedApps = event == .closeTab ? AppConstants.tabCloseBrowsers : AppConstants.supportedBrowsers
+        guard supportedApps.contains(app.bundleID) else {
+            return GestureRoutingOutcome(event: event, disposition: app.bundleID == AppConstants.bundleId ? .preview : .unsupportedApp, bundleID: app.bundleID)
         }
 
         switch event {
@@ -41,7 +42,9 @@ final class GestureEventRouter {
             browserNavigator.navigateLeft()
         case .right:
             browserNavigator.navigateRight()
+        case .closeTab:
+            browserNavigator.closeActiveTab(processID: app.processID)
         }
-        return GestureRoutingOutcome(event: event, disposition: .sent, bundleID: bundleId)
+        return GestureRoutingOutcome(event: event, disposition: .sent, bundleID: app.bundleID)
     }
 }

@@ -85,8 +85,10 @@ final class GestureClassifier {
     private var tapLocked = false
     private var tapRearmAt: TimeInterval?
     private var restingMissingSince: TimeInterval?
+    private let closeTabGesture = CloseTabGestureRecognizer()
 
     func process(samples: [TouchSample], now: TimeInterval, includeDebugState: Bool) -> (GestureEvent?, GestureDebugState?) {
+        let closeTab = closeTabGesture.process(samples: samples, now: now)
         if samples.isEmpty {
             resetState()
             return (nil, includeDebugState ? debugState(now: now) : nil)
@@ -205,6 +207,11 @@ final class GestureClassifier {
         var triggeredEvent: GestureEvent?
         var recognizedContact: CGPoint?
 
+        if closeTab.blocksTaps && tapCandidate != nil {
+            tapCandidate = nil
+            scheduleTapRearm(now: now, currentIds: currentIds)
+        }
+
         if let candidate = tapCandidate {
             let candidateEnded = endedIds.contains(candidate.id)
             let candidatePhaseEnding = activeTouches[candidate.id]?.phase.isEnding == true
@@ -226,6 +233,7 @@ final class GestureClassifier {
 
         if let restingId = restingTouchId,
            let restingInfo = activeTouches[restingId],
+           !closeTab.blocksTaps,
            !scrollSuppressed,
            tapCandidate == nil,
            !tapLocked,
@@ -258,7 +266,7 @@ final class GestureClassifier {
 
         var snapshot = includeDebugState ? debugState(now: now) : nil
         snapshot?.recognizedContact = recognizedContact
-        return (triggeredEvent, snapshot)
+        return (closeTab.recognized ? .closeTab : triggeredEvent, snapshot)
     }
 
     private func selectCandidate(restingId: Int, newIds: [Int]) -> TouchInfo? {

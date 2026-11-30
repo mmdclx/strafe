@@ -13,6 +13,7 @@ enum AppConstants {
         "com.apple.finder",
         "com.apple.Terminal"
     ] // Allowlist of frontmost bundle IDs eligible for tab switching.
+    static let tabCloseBrowsers: Set<String> = ["com.google.Chrome", "com.apple.Safari"]
 
     // Tap timing
     static let tapMaxDurationSeconds: TimeInterval = 0.45 // Max time a tap candidate can live before expiring.
@@ -35,6 +36,15 @@ enum AppConstants {
     // Scroll suppression
     static let scrollMovementThreshold: Float = 0.08 // Travel distance that marks a touch as scrolling.
     static let scrollSuppressionSeconds: TimeInterval = 0.20 // Suppression window after scroll-like movement.
+
+    // Three-finger close gesture. Distances are in normalized trackpad coordinates.
+    static let closeSlideAnchorMaxTravel: CGFloat = 0.035
+    static let closeSlideJoinMaxTravel: CGFloat = 0.04
+    static let closeSlideJoinSeconds: TimeInterval = 0.12
+    static let closeSlideMaxDurationSeconds: TimeInterval = 0.8
+    static let closeSlideMinDownTravel: CGFloat = 0.12
+    static let closeSlideMaxTravelDifference: CGFloat = 0.10
+    static let closeSlideMaxHorizontalRatio: CGFloat = 0.6
 
     // Performance instrumentation
     static let performanceMetricsLogIntervalSeconds: TimeInterval = 10 // Aggregation window for perf metric logs.

@@ -76,6 +76,51 @@ struct NavigationTests {
         #expect(sent.bundleID == "com.apple.Safari")
         #expect(events.count == 2)
     }
+
+    @Test(arguments: ["com.google.Chrome", "com.apple.Safari"])
+    func closeTabTargetsOnlyTheFrontmostBrowser(bundleID: String) {
+        var globalEvents: [CGEvent] = []
+        var targetedEvents: [(CGEvent, pid_t)] = []
+        let navigator = KeystrokeBrowserController(
+            postEvent: { globalEvents.append($0) },
+            postToProcess: { targetedEvents.append(($0, $1)) }
+        )
+        let frontmost = FrontmostStub(bundleID)
+        let router = GestureEventRouter(frontmostQuery: frontmost,
+                                        browserNavigator: navigator,
+                                        permissionChecker: PermissionStub(trusted: true))
+
+        #expect(router.route(.closeTab).disposition == .sent)
+        #expect(globalEvents.isEmpty)
+        #expect(targetedEvents.map { $0.1 } == [frontmost.processID, frontmost.processID])
+        let events = targetedEvents.map { $0.0 }
+        #expect(events.map(\.type) == [.keyDown, .keyUp])
+        #expect(events.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_W) })
+        #expect(events.map(\.flags) == [.maskCommand, .maskCommand])
+    }
+
+    @Test func closeTabChecksPermissionAndItsOwnAppAllowlist() {
+        var events: [CGEvent] = []
+        let frontmost = FrontmostStub("com.apple.Safari")
+        let permission = PermissionStub(trusted: false)
+        let router = GestureEventRouter(frontmostQuery: frontmost,
+                                        browserNavigator: KeystrokeBrowserController(
+                                            postEvent: { events.append($0) },
+                                            postToProcess: { event, _ in events.append(event) }),
+                                        permissionChecker: permission)
+
+        #expect(router.route(.closeTab).disposition == .accessibilityRequired)
+        permission.trusted = true
+        for bundleID in ["com.apple.finder", "com.apple.Terminal", "org.mozilla.firefox"] {
+            frontmost.bundleID = bundleID
+            #expect(router.route(.closeTab).disposition == .unsupportedApp)
+        }
+        frontmost.bundleID = AppConstants.bundleId
+        #expect(router.route(.closeTab).disposition == .preview)
+        frontmost.bundleID = nil
+        #expect(router.route(.closeTab).disposition == .noFrontmostApp)
+        #expect(events.isEmpty)
+    }
 }
 
 @MainActor
@@ -89,6 +134,9 @@ private final class PermissionStub: PermissionChecking {
 @MainActor
 private final class FrontmostStub: FrontmostAppQuerying {
     var bundleID: String?
+    let processID: pid_t = 123
     init(_ bundleID: String?) { self.bundleID = bundleID }
-    func frontmostBundleId() -> String? { bundleID }
+    func frontmostApp() -> FrontmostApp? {
+        bundleID.map { FrontmostApp(bundleID: $0, processID: processID) }
+    }
 }
