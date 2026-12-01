@@ -2,11 +2,11 @@
 Lateral tab navigation at the speed of thought.
 macOS only. Designed for Apple Trackpads.
 
-Most trackpad gestures are designed for scrolling; Strafe is designed for speed. By leveraging a high-cadence "rest + tap" interaction, it lets you fly through browser tabs and other supported apps with zero friction and absolute precision.
-
 <p align="center">
-  <img src="docs/assets/logo_with_title.png" width="347" alt="Strafe logo">
+  <img src="docs/assets/strafe-tab-gestures-v2.webp" width="640" alt="One finger rests on the trackpad while another taps left or right to switch tabs. Rapid taps cycle through four tabs and wrap around.">
 </p>
+
+Most trackpad gestures are designed for scrolling; Strafe is designed for speed. By leveraging a high-cadence "rest + tap" interaction, it lets you fly through browser tabs and other supported apps with zero friction and absolute precision.
 
 ## Status
 
