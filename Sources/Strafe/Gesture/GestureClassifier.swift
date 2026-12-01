@@ -10,16 +10,12 @@ enum TouchPhase: String {
     case leaving
     case hovering
 
-    var isBeginning: Bool {
-        self == .starting || self == .making
+    var isDown: Bool {
+        self == .making || self == .touching
     }
 
     var isEnding: Bool {
         self == .breaking || self == .leaving
-    }
-
-    var isStable: Bool {
-        self == .touching || self == .lingering
     }
 }
 
@@ -61,15 +57,14 @@ final class GestureClassifier {
         var position: CGPoint
         var travel: CGFloat
         let downTime: TimeInterval
-        var lastUpdate: TimeInterval
         var phase: TouchPhase
-        var lastPhase: TouchPhase?
         var movedBeyondRest: Bool
         var movedBeyondScroll: Bool
     }
 
     private struct TapCandidate {
         let id: Int
+        let restingId: Int
         let deltaX: Float
         let downTime: TimeInterval
     }
@@ -77,8 +72,8 @@ final class GestureClassifier {
     private var activeTouches: [Int: TouchInfo] = [:]
     private var restingTouchId: Int?
     private var restingPosition: CGPoint?
-    private var restingDownTime: TimeInterval?
     private var tapCandidate: TapCandidate?
+    private var tapWaitingForRearm: Int?
     private var scrollSuppressed = false
     private var scrollSuppressedUntil: TimeInterval?
     private var lastTriggerTime: TimeInterval = 0
@@ -94,12 +89,23 @@ final class GestureClassifier {
 
         var currentIds = Set<Int>()
         currentIds.reserveCapacity(samples.count)
-        var newIds: [Int] = []
-        newIds.reserveCapacity(samples.count)
+        var downIds: [Int] = []
+        downIds.reserveCapacity(samples.count)
+        var newDownId: Int?
 
         for sample in samples {
             currentIds.insert(sample.id)
-            if var info = activeTouches[sample.id] {
+            let previous = activeTouches[sample.id]
+            let beganContact = sample.phase.isDown && previous?.phase.isDown != true
+            if sample.phase.isDown {
+                downIds.append(sample.id)
+            }
+            if beganContact {
+                newDownId = sample.id
+            }
+
+            // A contact can enter range before pressing down, or press again with the same ID.
+            if var info = previous, !beganContact {
                 let travel = distance(sample.position, info.startPosition)
                 if travel > CGFloat(AppConstants.restingMovementThreshold) {
                     info.movedBeyondRest = true
@@ -110,8 +116,6 @@ final class GestureClassifier {
 
                 info.position = sample.position
                 info.travel = travel
-                info.lastUpdate = now
-                info.lastPhase = info.phase
                 info.phase = sample.phase
                 activeTouches[sample.id] = info
             } else {
@@ -121,13 +125,10 @@ final class GestureClassifier {
                     position: sample.position,
                     travel: 0,
                     downTime: now,
-                    lastUpdate: now,
                     phase: sample.phase,
-                    lastPhase: nil,
                     movedBeyondRest: false,
                     movedBeyondScroll: false
                 )
-                newIds.append(sample.id)
             }
         }
 
@@ -137,9 +138,9 @@ final class GestureClassifier {
             endedIds.append(id)
         }
 
-        if currentIds.count >= 2 {
+        if downIds.count >= 2 {
             var movingTouches = 0
-            for info in activeTouches.values where info.movedBeyondScroll {
+            for id in downIds where activeTouches[id]?.movedBeyondScroll == true {
                 movingTouches += 1
                 if movingTouches >= 2 {
                     scrollSuppressedUntil = now + AppConstants.scrollSuppressionSeconds
@@ -152,7 +153,7 @@ final class GestureClassifier {
             }
         }
         scrollSuppressed = scrollSuppressedUntil.map { now < $0 } ?? false
-        if currentIds.count <= 1 && !scrollSuppressed {
+        if downIds.count <= 1 && !scrollSuppressed {
             scrollSuppressedUntil = nil
         }
 
@@ -161,62 +162,44 @@ final class GestureClassifier {
             self.tapRearmAt = nil
         }
 
-        if restingTouchId == nil {
-            if let stable = oldestStableTouch() {
-                restingTouchId = stable.id
-                restingPosition = stable.position
-                restingDownTime = stable.downTime
-            } else if let earliest = oldestTouch() {
-                restingTouchId = earliest.id
-                restingPosition = earliest.position
-                restingDownTime = earliest.downTime
-            }
-        }
-
-        if let restingId = restingTouchId, !currentIds.contains(restingId) {
-            if let restingPosition,
-               let closest = closestTouch(to: restingPosition),
-               distance(closest.position, restingPosition) <= AppConstants.restingReacquireThreshold {
-                restingTouchId = closest.id
-                restingDownTime = closest.downTime
-                self.restingPosition = closest.position
-                restingMissingSince = nil
-            } else {
-                if restingMissingSince == nil {
-                    restingMissingSince = now
-                }
-                if let missingSince = restingMissingSince,
-                   now - missingSince > AppConstants.restingGraceSeconds {
-                    restingTouchId = nil
-                    restingDownTime = nil
-                    restingPosition = nil
-                    tapCandidate = nil
-                    tapLocked = false
-                    tapRearmAt = nil
-                    restingMissingSince = nil
-                }
-            }
-        } else if let restingId = restingTouchId, let restingInfo = activeTouches[restingId] {
-            restingMissingSince = nil
-            restingPosition = restingInfo.position
-            restingDownTime = restingInfo.downTime
-        }
-
         var triggeredEvent: GestureEvent?
         var recognizedContact: CGPoint?
 
         if let candidate = tapCandidate {
-            let candidateEnded = endedIds.contains(candidate.id)
-            let candidatePhaseEnding = activeTouches[candidate.id]?.phase.isEnding == true
-            if candidateEnded || candidatePhaseEnding {
-                if shouldTriggerTap(candidate: candidate, now: now, currentIds: currentIds) {
+            let originalRestIsDown = downIds.contains(candidate.restingId)
+            let tapIsDown = downIds.contains(candidate.id)
+            let expectedDownCount = tapIsDown ? 2 : 1
+            if !originalRestIsDown || downIds.count != expectedDownCount {
+                tapCandidate = nil
+                scheduleTapRearm(now: now, restingIsDown: originalRestIsDown)
+            } else if !tapIsDown {
+                if shouldTriggerTap(candidate: candidate, now: now) {
                     triggeredEvent = candidate.deltaX < 0 ? .left : .right
                     if includeDebugState { recognizedContact = activeTouches[candidate.id]?.position }
                     lastTriggerTime = now
-                    tapLocked = true
                 }
                 tapCandidate = nil
-                scheduleTapRearm(now: now, currentIds: currentIds)
+                scheduleTapRearm(now: now, restingIsDown: true)
+            }
+        }
+
+        // Acquire or replace an anchor only when there is a single down contact.
+        let soleContact = downIds.count == 1 ? activeTouches[downIds[0]] : nil
+        if let restingId = restingTouchId, downIds.contains(restingId) {
+            restingPosition = activeTouches[restingId]?.position
+            restingMissingSince = nil
+        } else if let soleContact,
+                  restingPosition.map({ distance(soleContact.position, $0) <= AppConstants.restingReacquireThreshold }) ?? true {
+            restingTouchId = soleContact.id
+            restingPosition = soleContact.position
+            restingMissingSince = nil
+        } else if restingTouchId != nil {
+            let missingSince = restingMissingSince ?? now
+            restingMissingSince = missingSince
+            if now - missingSince > AppConstants.restingGraceSeconds {
+                restingTouchId = nil
+                restingPosition = nil
+                restingMissingSince = nil
             }
         }
 
@@ -224,19 +207,31 @@ final class GestureClassifier {
             activeTouches.removeValue(forKey: endedId)
         }
 
+        let restingIsDown = restingTouchId.map { downIds.contains($0) } ?? false
+        let waitingTapId = tapWaitingForRearm
+        tapWaitingForRearm = nil
+        let minimumRestAge = max(AppConstants.restingMinAgeSeconds, AppConstants.tapMinDelaySeconds)
         if let restingId = restingTouchId,
+           restingIsDown,
            let restingInfo = activeTouches[restingId],
+           downIds.count == 2,
+           let tapId = newDownId ?? waitingTapId, tapId != restingId,
+           downIds.contains(tapId),
+           let tapInfo = activeTouches[tapId],
+           newDownId != nil || (tapInfo.phase == .making && !tapInfo.movedBeyondRest),
            !scrollSuppressed,
            tapCandidate == nil,
-           !tapLocked,
-           !restingInfo.movedBeyondRest {
-            if let restingDownTime, now - restingDownTime >= AppConstants.restingMinAgeSeconds {
-                if let candidateInfo = selectCandidate(restingId: restingId, newIds: newIds) {
-                    let deltaX = Float(candidateInfo.position.x - restingInfo.position.x)
-                    tapCandidate = TapCandidate(id: candidateInfo.id, deltaX: deltaX, downTime: candidateInfo.downTime)
-                    tapLocked = true
-                    tapRearmAt = nil
+           !restingInfo.movedBeyondRest,
+           tapInfo.downTime - restingInfo.downTime >= minimumRestAge {
+            if tapLocked {
+                // A new pair can wait out rearm while the second contact is still beginning.
+                if tapInfo.phase == .making {
+                    tapWaitingForRearm = tapId
                 }
+            } else {
+                let deltaX = Float(tapInfo.position.x - restingInfo.position.x)
+                tapCandidate = TapCandidate(id: tapId, restingId: restingId, deltaX: deltaX, downTime: tapInfo.downTime)
+                tapLocked = true
             }
         }
 
@@ -246,14 +241,14 @@ final class GestureClassifier {
                 tapCandidate = nil
                 scrollSuppressedUntil = now + AppConstants.scrollSuppressionSeconds
                 scrollSuppressed = true
-                scheduleTapRearm(now: now, currentIds: currentIds, delay: AppConstants.scrollSuppressionSeconds)
+                scheduleTapRearm(now: now, restingIsDown: restingIsDown, delay: AppConstants.scrollSuppressionSeconds)
             }
         }
 
         if let candidate = tapCandidate,
            now - candidate.downTime > AppConstants.tapMaxDurationSeconds {
             tapCandidate = nil
-            scheduleTapRearm(now: now, currentIds: currentIds)
+            scheduleTapRearm(now: now, restingIsDown: restingIsDown)
         }
 
         var snapshot = includeDebugState ? debugState(now: now) : nil
@@ -261,76 +256,30 @@ final class GestureClassifier {
         return (triggeredEvent, snapshot)
     }
 
-    private func selectCandidate(restingId: Int, newIds: [Int]) -> TouchInfo? {
-        var newCandidate: TouchInfo?
-        for id in newIds where id != restingId {
-            guard let info = activeTouches[id], !info.movedBeyondRest else { continue }
-            if let newCandidate, info.downTime <= newCandidate.downTime {
-                continue
-            }
-            newCandidate = info
-        }
-
-        if let newCandidate {
-            if let restingDownTime {
-                let minDownTime = restingDownTime + AppConstants.tapMinDelaySeconds
-                if newCandidate.downTime < minDownTime {
-                    return nil
-                }
-            }
-            return newCandidate
-        }
-
-        var fallbackCandidate: TouchInfo?
-        for info in activeTouches.values {
-            guard info.id != restingId, info.phase.isBeginning, !info.movedBeyondRest else { continue }
-            if let fallbackCandidate, info.downTime <= fallbackCandidate.downTime {
-                continue
-            }
-            fallbackCandidate = info
-        }
-        return fallbackCandidate
-    }
-
-    private func shouldTriggerTap(candidate: TapCandidate, now: TimeInterval, currentIds: Set<Int>) -> Bool {
+    private func shouldTriggerTap(candidate: TapCandidate, now: TimeInterval) -> Bool {
         PerformanceMetrics.shared.recordGestureCandidateEvaluation()
         guard let candidateInfo = activeTouches[candidate.id] else { return false }
+        guard let restingInfo = activeTouches[candidate.restingId], !restingInfo.movedBeyondRest else { return false }
         guard candidateInfo.travel <= CGFloat(AppConstants.tapCandidateMaxTravel) else { return false }
         guard now - lastTriggerTime >= AppConstants.cooldownSeconds else { return false }
         guard now - candidate.downTime <= AppConstants.tapMaxDurationSeconds else { return false }
         guard abs(candidate.deltaX) >= AppConstants.minTapDelta else { return false }
         guard !scrollSuppressed else { return false }
 
-        if let restingId = restingTouchId {
-            guard currentIds.contains(restingId) else { return false }
-            if let restingInfo = activeTouches[restingId], restingInfo.movedBeyondRest {
-                return false
-            }
-        } else {
-            return false
-        }
-
         return true
     }
 
-    private func scheduleTapRearm(now: TimeInterval, currentIds: Set<Int>, delay: TimeInterval? = nil) {
-        let resolvedDelay: TimeInterval
-        if let delay {
-            resolvedDelay = delay
-        } else if let restingId = restingTouchId, currentIds.contains(restingId) {
-            resolvedDelay = AppConstants.tapRearmSeconds
-        } else {
-            resolvedDelay = AppConstants.tapReleaseGraceSeconds
-        }
+    private func scheduleTapRearm(now: TimeInterval, restingIsDown: Bool, delay: TimeInterval? = nil) {
+        let resolvedDelay = delay ?? (restingIsDown ? AppConstants.tapRearmSeconds : AppConstants.tapReleaseGraceSeconds)
         tapRearmAt = now + resolvedDelay
     }
 
     private func resetState() {
         activeTouches.removeAll()
         restingTouchId = nil
-        restingDownTime = nil
         restingPosition = nil
         tapCandidate = nil
+        tapWaitingForRearm = nil
         scrollSuppressed = false
         scrollSuppressedUntil = nil
         tapLocked = false
@@ -367,32 +316,6 @@ final class GestureClassifier {
             tapCandidateAge: tapCandidateAge,
             restingMissingAge: restingMissingAge
         )
-    }
-
-    private func closestTouch(to position: CGPoint) -> TouchInfo? {
-        activeTouches.values.min(by: { distance($0.position, position) < distance($1.position, position) })
-    }
-
-    private func oldestStableTouch() -> TouchInfo? {
-        var result: TouchInfo?
-        for info in activeTouches.values where info.phase.isStable {
-            if let result, info.downTime >= result.downTime {
-                continue
-            }
-            result = info
-        }
-        return result
-    }
-
-    private func oldestTouch() -> TouchInfo? {
-        var result: TouchInfo?
-        for info in activeTouches.values {
-            if let result, info.downTime >= result.downTime {
-                continue
-            }
-            result = info
-        }
-        return result
     }
 
     private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
